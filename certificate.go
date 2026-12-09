@@ -1,8 +1,3 @@
-// https://github.com/golang/go/issues/63413
-// RSA key exchange is disabled by default in Go 1.20, but some servers still use it, so we need to enable it for compatibility.
-//
-//go:debug tlsrsakex=1
-
 package main
 
 import (
@@ -11,6 +6,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"strings"
 	"time"
 )
 
@@ -27,15 +23,58 @@ type Opt struct {
 	Version      bool          `short:"v" long:"version" description:"Show version"`
 }
 
-func (opt *Opt) Fetch() ([]*x509.Certificate, error) {
+// cipherSuitesWithRSAKEX follows crypto/tls's cipher suite preference order,
+// with the legacy RSA key exchange suites enabled for compatibility.
+// The standard library's preference order is unexported, so keep this list
+// local. Do not add the disabled 3DES, RC4, or CBC_SHA256 suites here.
+var cipherSuitesWithRSAKEX = []uint16{
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+	tls.TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+	tls.TLS_RSA_WITH_AES_128_GCM_SHA256,
+	tls.TLS_RSA_WITH_AES_256_GCM_SHA384,
+	tls.TLS_RSA_WITH_AES_128_CBC_SHA,
+	tls.TLS_RSA_WITH_AES_256_CBC_SHA,
+}
+
+var tlsCurves = []tls.CurveID{
+	tls.X25519MLKEM768,
+	tls.SecP256r1MLKEM768,
+	tls.X25519,
+	tls.CurveP384,
+	tls.CurveP256,
+}
+
+type tlsState struct {
+	CipherSuite      string
+	PeerCertificates []*x509.Certificate
+	Version          string
+	CurveName        string
+}
+
+func (opt *Opt) Fetch() (*tlsState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
 	ch := make(chan error, 1)
-	certs := make([]*x509.Certificate, 0)
+	tlsState := &tlsState{
+		CipherSuite:      "",
+		PeerCertificates: make([]*x509.Certificate, 0),
+		Version:          "",
+		CurveName:        "",
+	}
 	go func() {
 		tlsConfig := &tls.Config{
 			// only used for fetching the certificate, so we don't need to verify it here
 			InsecureSkipVerify: true, // NOSONAR
+			CipherSuites:       cipherSuitesWithRSAKEX,
+			CurvePreferences:   tlsCurves,
 		}
 		if opt.SNI != "" {
 			tlsConfig.ServerName = opt.SNI
@@ -69,8 +108,15 @@ func (opt *Opt) Fetch() ([]*x509.Certificate, error) {
 		defer func() {
 			_ = tlsconn.Close()
 		}()
+		state := tlsconn.ConnectionState()
+		tlsState.PeerCertificates = state.PeerCertificates
+		tlsState.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
+		tlsState.Version = strings.ReplaceAll(tls.VersionName(state.Version), "TLS ", "TLSv")
+		curveID := state.CurveID
+		if curveID != 0 {
+			tlsState.CurveName = curveID.String()
+		}
 
-		certs = tlsconn.ConnectionState().PeerCertificates
 		ch <- nil
 	}()
 
@@ -81,40 +127,49 @@ func (opt *Opt) Fetch() ([]*x509.Certificate, error) {
 	case <-ctx.Done():
 		err = fmt.Errorf("connection or tls handshake timeout")
 	}
-	if err == nil && len(certs) == 0 {
+	if err == nil && len(tlsState.PeerCertificates) == 0 {
 		err = fmt.Errorf("failed to fetch certificate from target host")
 	}
 	if err != nil {
-		return nil, err
+		return tlsState, err
 	}
 
-	return certs, nil
+	return tlsState, nil
 }
 
 func (opt *Opt) Verify() (string, error) {
 	start := time.Now()
-	certs, err := opt.Fetch()
+	tlsState, err := opt.Fetch()
 	displaySNI := opt.SNI
 	if displaySNI == "" {
 		displaySNI = "-"
 	}
 	displayServer := fmt.Sprintf(`%s port %d sni %s`, opt.Hostname, opt.Port, displaySNI)
+	if tlsState.Version != "" {
+		displayServer += " version:" + tlsState.Version
+	}
+	if tlsState.CipherSuite != "" {
+		displayServer += " cipher:" + tlsState.CipherSuite
+	}
+	if tlsState.CurveName != "" {
+		displayServer += " curve:" + tlsState.CurveName
+	}
 
 	if err != nil {
 		return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: %w on %s", err, displayServer)
 	}
 
-	cert := certs[0]
+	cert := tlsState.PeerCertificates[0]
 
 	if opt.VerifyChains {
 		verifyOpt := x509.VerifyOptions{
 			CurrentTime:   time.Now(),
 			Intermediates: x509.NewCertPool(),
 		}
-		for _, c := range certs[1:] {
+		for _, c := range tlsState.PeerCertificates[1:] {
 			verifyOpt.Intermediates.AddCert(c)
 		}
-		verifiedChains, errVerify := certs[0].Verify(verifyOpt)
+		verifiedChains, errVerify := tlsState.PeerCertificates[0].Verify(verifyOpt)
 		if errVerify != nil {
 			return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: failed verify chains [%w] on %s", errVerify, displayServer)
 		}
