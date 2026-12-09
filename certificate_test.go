@@ -101,3 +101,17 @@ func TestVerifyUntrustRoot(t *testing.T) {
 		assert.Error(t, err)
 	}
 }
+
+func TestVerifyIncompleteChain(t *testing.T) {
+	{
+		opt := newOpt("incomplete-chain.badssl.com")
+		_, err := retryWithVerfy(opt, 3)
+		assert.NoError(t, err)
+	}
+	{
+		opt := newOpt("incomplete-chain.badssl.com")
+		opt.VerifyChains = true
+		_, err := retryWithVerfy(opt, 3)
+		assert.Error(t, err)
+	}
+}
