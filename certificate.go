@@ -61,10 +61,10 @@ type tlsState struct {
 	err              error
 }
 
-func (opt *Opt) Fetch() (*tlsState, error) {
+func (opt *Opt) Fetch() (tlsState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
-	ch := make(chan *tlsState, 1)
+	ch := make(chan tlsState, 1)
 
 	go func() {
 		tlsConfig := &tls.Config{
@@ -90,7 +90,7 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		}
 		conn, err := dialer.DialContext(ctx, tcpMode, net.JoinHostPort(opt.Hostname, fmt.Sprintf("%d", opt.Port)))
 		if err != nil {
-			ch <- &tlsState{err: err}
+			ch <- tlsState{err: err}
 			return
 		}
 		defer func() {
@@ -99,7 +99,7 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		tlsconn := tls.Client(conn, tlsConfig)
 		err = tlsconn.Handshake()
 		if err != nil {
-			ch <- &tlsState{err: err}
+			ch <- tlsState{err: err}
 			return
 		}
 		defer func() {
@@ -107,7 +107,7 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		}()
 		state := tlsconn.ConnectionState()
 
-		tlsState := &tlsState{
+		tlsState := tlsState{
 			CipherSuite:      tls.CipherSuiteName(state.CipherSuite),
 			PeerCertificates: state.PeerCertificates,
 			Version:          strings.ReplaceAll(tls.VersionName(state.Version), "TLS ", "TLSv"),
@@ -122,7 +122,7 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		ch <- tlsState
 	}()
 
-	var tlsState *tlsState
+	var tlsState tlsState
 	var err error
 	select {
 	case tlsState = <-ch:
