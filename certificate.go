@@ -49,6 +49,7 @@ var tlsCurves = []tls.CurveID{
 	tls.SecP256r1MLKEM768,
 	tls.X25519,
 	tls.CurveP384,
+	tls.CurveP521,
 	tls.CurveP256,
 }
 
@@ -57,18 +58,14 @@ type tlsState struct {
 	PeerCertificates []*x509.Certificate
 	Version          string
 	CurveName        string
+	err              error
 }
 
 func (opt *Opt) Fetch() (*tlsState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
-	ch := make(chan error, 1)
-	tlsState := &tlsState{
-		CipherSuite:      "",
-		PeerCertificates: make([]*x509.Certificate, 0),
-		Version:          "",
-		CurveName:        "",
-	}
+	ch := make(chan *tlsState, 1)
+
 	go func() {
 		tlsConfig := &tls.Config{
 			// only used for fetching the certificate, so we don't need to verify it here
@@ -93,7 +90,7 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		}
 		conn, err := dialer.DialContext(ctx, tcpMode, net.JoinHostPort(opt.Hostname, fmt.Sprintf("%d", opt.Port)))
 		if err != nil {
-			ch <- err
+			ch <- &tlsState{err: err}
 			return
 		}
 		defer func() {
@@ -102,28 +99,34 @@ func (opt *Opt) Fetch() (*tlsState, error) {
 		tlsconn := tls.Client(conn, tlsConfig)
 		err = tlsconn.Handshake()
 		if err != nil {
-			ch <- err
+			ch <- &tlsState{err: err}
 			return
 		}
 		defer func() {
 			_ = tlsconn.Close()
 		}()
 		state := tlsconn.ConnectionState()
-		tlsState.PeerCertificates = state.PeerCertificates
-		tlsState.CipherSuite = tls.CipherSuiteName(state.CipherSuite)
-		tlsState.Version = strings.ReplaceAll(tls.VersionName(state.Version), "TLS ", "TLSv")
+
+		tlsState := &tlsState{
+			CipherSuite:      tls.CipherSuiteName(state.CipherSuite),
+			PeerCertificates: state.PeerCertificates,
+			Version:          strings.ReplaceAll(tls.VersionName(state.Version), "TLS ", "TLSv"),
+			CurveName:        "",
+			err:              nil,
+		}
 		curveID := state.CurveID
 		if curveID != 0 {
 			tlsState.CurveName = curveID.String()
 		}
 
-		ch <- nil
+		ch <- tlsState
 	}()
 
+	var tlsState *tlsState
 	var err error
 	select {
-	case err = <-ch:
-		// nothing
+	case tlsState = <-ch:
+		err = tlsState.err
 	case <-ctx.Done():
 		err = fmt.Errorf("connection or tls handshake timeout")
 	}
