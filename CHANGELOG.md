@@ -1,5 +1,10 @@
 # Changelog
 
+## [v0.0.12](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.11...v0.0.12) - 2026-12-10
+
+- ci: bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/53
+- RSA key exchange support and TLS state enhancements in Fetch method by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/54
+
 ## [v0.0.11](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.10...v0.0.11) - 2026-11-21
 
 - Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/36
