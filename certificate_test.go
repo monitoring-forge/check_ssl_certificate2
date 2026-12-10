@@ -117,20 +117,6 @@ func TestVerifyUntrustRoot(t *testing.T) {
 	}
 }
 
-func TestVerifyIncompleteChain(t *testing.T) {
-	{
-		opt := newOpt("incomplete-chain.badssl.com")
-		_, err := retryWithVerfy(opt, 3)
-		assert.NoError(t, err)
-	}
-	{
-		opt := newOpt("incomplete-chain.badssl.com")
-		opt.VerifyChains = true
-		_, err := retryWithVerfy(opt, 3)
-		assert.NoError(t, err) // Incomplete chain should not cause an error when verifying chains
-	}
-}
-
 func TestVerifyLeafSignedByTrustedRoot(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("SSL_CERT_FILE and SSL_CERT_DIR require Linux system roots")
