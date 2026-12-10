@@ -21,6 +21,10 @@ type Opt struct {
 	TCP4         bool          `short:"4" description:"use tcp4 only"`
 	TCP6         bool          `short:"6" description:"use tcp6 only"`
 	Version      bool          `short:"v" long:"version" description:"Show version"`
+
+	// roots overrides the trusted roots used to verify chains.
+	// When nil, the system root CAs are used.
+	roots *x509.CertPool
 }
 
 // cipherSuitesWithRSAKEX follows crypto/tls's cipher suite preference order,
@@ -144,63 +148,27 @@ func (opt *Opt) Fetch() (tlsState, error) {
 func (opt *Opt) Verify() (string, error) {
 	start := time.Now()
 	tlsState, err := opt.Fetch()
-	displaySNI := opt.SNI
-	if displaySNI == "" {
-		displaySNI = "-"
-	}
-	displayServer := fmt.Sprintf(`%s port %d sni %s`, opt.Hostname, opt.Port, displaySNI)
-	if tlsState.Version != "" {
-		displayServer += " version:" + tlsState.Version
-	}
-	if tlsState.CipherSuite != "" {
-		displayServer += " cipher:" + tlsState.CipherSuite
-	}
-	if tlsState.CurveName != "" {
-		displayServer += " curve:" + tlsState.CurveName
-	}
+	displayServer := opt.connectInfo(tlsState)
 
 	if err != nil {
 		return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: %w on %s", err, displayServer)
 	}
 
-	cert := tlsState.PeerCertificates[0]
-	if opt.VerifyChains {
-		verifyOpt := x509.VerifyOptions{
-			CurrentTime:   time.Now(),
-			Intermediates: x509.NewCertPool(),
-		}
-		for i := 1; i < len(tlsState.PeerCertificates); i++ {
-			verifyOpt.Intermediates.AddCert(tlsState.PeerCertificates[i])
-		}
-		verifiedChains, errVerify := tlsState.PeerCertificates[0].Verify(verifyOpt)
-		if errVerify != nil {
-			return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: failed verify chains [%w] on %s", errVerify, displayServer)
-		}
-		if len(verifiedChains) == 0 {
-			return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: failed verify chains [%v] on %s", "no verified chains", displayServer)
-		}
+	displayServer += " " + opt.certificateInfo(tlsState)
+
+	if errVerifyChains := opt.verifyChains(tlsState); errVerifyChains != nil {
+		return "", fmt.Errorf("%w on %s", errVerifyChains, displayServer)
 	}
 
-	if opt.VerifySNI {
-		if errVerifyHostname := cert.VerifyHostname(opt.SNI); errVerifyHostname != nil {
-			return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: failed verify hostname [%w] on %s", errVerifyHostname, displayServer)
-		}
+	if errVerifyHostname := opt.verifySNI(tlsState); errVerifyHostname != nil {
+		return "", fmt.Errorf("%w on %s", errVerifyHostname, displayServer)
 	}
 
+	absRemain, endDate, errExpiration := opt.verifyExpiration(tlsState)
+	if errExpiration != nil {
+		return "", fmt.Errorf("%w on %s", errExpiration, displayServer)
+	}
 	duration := time.Since(start)
-
-	daysRemain := int64(cert.NotAfter.Sub(time.Now().UTC()).Hours() / 24)
-	absRemain := daysRemain
-	if absRemain < 0 {
-		absRemain = absRemain * -1
-	}
-	endDate := cert.NotAfter.String()
-	if daysRemain < 0 {
-		return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: this certificate expired %d day(s) ago. end date is [%s] on %s", absRemain, endDate, displayServer)
-	}
-	if daysRemain < opt.Crit {
-		return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: only %d left for this certificate. end date is [%s] on %s", absRemain, endDate, displayServer)
-	}
 
 	okMsg := fmt.Sprintf(
 		`SSL CERTIFICATE OK - %d day(s) left for this certificate. end date is [%s] on %s|time=%fs;;;0.000000;%f`,
