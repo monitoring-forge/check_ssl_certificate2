@@ -168,8 +168,10 @@ func (opt *Opt) Verify() (string, error) {
 			CurrentTime:   time.Now(),
 			Intermediates: x509.NewCertPool(),
 		}
-		for _, c := range tlsState.PeerCertificates[1:] {
-			verifyOpt.Intermediates.AddCert(c)
+		if len(tlsState.PeerCertificates) > 1 {
+			for _, c := range tlsState.PeerCertificates[1:] {
+				verifyOpt.Intermediates.AddCert(c)
+			}
 		}
 		verifiedChains, errVerify := tlsState.PeerCertificates[0].Verify(verifyOpt)
 		if errVerify != nil {
