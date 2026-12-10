@@ -164,9 +164,6 @@ func (opt *Opt) Verify() (string, error) {
 
 	cert := tlsState.PeerCertificates[0]
 	if opt.VerifyChains {
-		if len(tlsState.PeerCertificates) <= 1 {
-			return "", fmt.Errorf("SSL CERTIFICATE CRITICAL: incomplete chain on %s", displayServer)
-		}
 		verifyOpt := x509.VerifyOptions{
 			CurrentTime:   time.Now(),
 			Intermediates: x509.NewCertPool(),
