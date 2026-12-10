@@ -20,12 +20,33 @@ type testCertChain struct {
 	roots        *x509.CertPool
 }
 
-// tlsState mimics a server sending only the leaf and intermediate certificates.
+// tlsState mimics a server sending the leaf and intermediate certificates.
 func (c *testCertChain) tlsState() tlsState {
-	return tlsState{PeerCertificates: []*x509.Certificate{c.leaf, c.intermediate}}
+	peerCertificates := []*x509.Certificate{c.leaf}
+	if c.intermediate != nil {
+		peerCertificates = append(peerCertificates, c.intermediate)
+	}
+	return tlsState{PeerCertificates: peerCertificates}
+}
+
+// leafOnlyTLSState mimics a server omitting its intermediate certificates.
+func (c *testCertChain) leafOnlyTLSState() tlsState {
+	return tlsState{PeerCertificates: []*x509.Certificate{c.leaf}}
 }
 
 func newTestCertChain(t *testing.T, leafNotAfter time.Time, dnsNames []string, ipAddresses []net.IP) *testCertChain {
+	t.Helper()
+	return newTestCertChainWithIntermediate(t, leafNotAfter, dnsNames, ipAddresses, true)
+}
+
+// newTestLeafOnlyChain builds a chain whose leaf is signed directly by the root,
+// so a server can present a chain consisting of the leaf alone.
+func newTestLeafOnlyChain(t *testing.T, leafNotAfter time.Time) *testCertChain {
+	t.Helper()
+	return newTestCertChainWithIntermediate(t, leafNotAfter, nil, nil, false)
+}
+
+func newTestCertChainWithIntermediate(t *testing.T, leafNotAfter time.Time, dnsNames []string, ipAddresses []net.IP, withIntermediate bool) *testCertChain {
 	t.Helper()
 	now := time.Now()
 	newCA := func(serial int64, cn string, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
@@ -57,7 +78,12 @@ func newTestCertChain(t *testing.T, leafNotAfter time.Time, dnsNames []string, i
 	}
 
 	root, rootKey := newCA(1, "Test Root CA", nil, nil)
-	intermediate, intermediateKey := newCA(2, "Test Intermediate CA", root, rootKey)
+	leafParent, leafParentKey := root, rootKey
+	var intermediate *x509.Certificate
+	if withIntermediate {
+		intermediate, leafParentKey = newCA(2, "Test Intermediate CA", root, rootKey)
+		leafParent = intermediate
+	}
 
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -73,7 +99,7 @@ func newTestCertChain(t *testing.T, leafNotAfter time.Time, dnsNames []string, i
 		DNSNames:     dnsNames,
 		IPAddresses:  ipAddresses,
 	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, intermediate, &leafKey.PublicKey, intermediateKey)
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, leafParent, &leafKey.PublicKey, leafParentKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,6 +126,7 @@ func notAfterInDays(days int) time.Time {
 func TestVerifyChains(t *testing.T) {
 	validChain := newTestCertChain(t, notAfterInDays(30), []string{"example.com"}, nil)
 	expiredChain := newTestCertChain(t, notAfterInDays(-5), []string{"example.com"}, nil)
+	leafOnlyChain := newTestLeafOnlyChain(t, notAfterInDays(30))
 	emptyRoots := x509.NewCertPool()
 
 	tests := []struct {
@@ -132,6 +159,19 @@ func TestVerifyChains(t *testing.T) {
 			verifyChains: true,
 			tlsState:     expiredChain.tlsState(),
 			roots:        expiredChain.roots,
+			wantErr:      "failed verify chains",
+		},
+		{
+			name:         "leaf only chain signed by trusted root",
+			verifyChains: true,
+			tlsState:     leafOnlyChain.leafOnlyTLSState(),
+			roots:        leafOnlyChain.roots,
+		},
+		{
+			name:         "leaf only chain signed by untrusted root",
+			verifyChains: true,
+			tlsState:     leafOnlyChain.leafOnlyTLSState(),
+			roots:        emptyRoots,
 			wantErr:      "failed verify chains",
 		},
 	}
