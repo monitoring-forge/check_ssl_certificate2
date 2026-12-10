@@ -39,10 +39,10 @@ func newOpt(h string) Opt {
 	return opt
 }
 
-func retryWithVerfy(opt Opt, retry int) (string, error) {
+func retryWithVerfy(opt Opt) (string, error) {
 	var err error
 	var msg string
-	for range retry {
+	for range 10 {
 		msg, err = opt.Verify()
 		if err == nil {
 			return msg, nil
@@ -58,33 +58,33 @@ func retryWithVerfy(opt Opt, retry int) (string, error) {
 
 func TestVerifyOK(t *testing.T) {
 	opt := newOpt("badssl.com")
-	_, err := retryWithVerfy(opt, 3)
+	_, err := retryWithVerfy(opt)
 	assert.NoError(t, err)
 }
 
 func TestWeakKeyExchange(t *testing.T) {
 	opt := newOpt("static-rsa.badssl.com")
-	_, err := retryWithVerfy(opt, 3)
+	_, err := retryWithVerfy(opt)
 	assert.NoError(t, err)
 }
 
 func TestVerifyExpired(t *testing.T) {
 	{
 		opt := newOpt("expired.badssl.com")
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.Error(t, err)
 	}
 }
 func TestVerifyWrongHost(t *testing.T) {
 	{
 		opt := newOpt("wrong.host.badssl.com")
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.NoError(t, err)
 	}
 	{
 		opt := newOpt("wrong.host.badssl.com")
 		opt.VerifySNI = true
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.Error(t, err)
 	}
 }
@@ -92,13 +92,13 @@ func TestVerifyWrongHost(t *testing.T) {
 func TestVerifySelfSigned(t *testing.T) {
 	{
 		opt := newOpt("self-signed.badssl.com")
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.NoError(t, err)
 	}
 	{
 		opt := newOpt("self-signed.badssl.com")
 		opt.VerifyChains = true
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.Error(t, err)
 	}
 }
@@ -106,13 +106,13 @@ func TestVerifySelfSigned(t *testing.T) {
 func TestVerifyUntrustRoot(t *testing.T) {
 	{
 		opt := newOpt("untrusted-root.badssl.com")
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.NoError(t, err)
 	}
 	{
 		opt := newOpt("untrusted-root.badssl.com")
 		opt.VerifyChains = true
-		_, err := retryWithVerfy(opt, 3)
+		_, err := retryWithVerfy(opt)
 		assert.Error(t, err)
 	}
 }
