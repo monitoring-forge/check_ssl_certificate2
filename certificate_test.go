@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,6 +52,7 @@ func TestCheckPublicAddress(t *testing.T) {
 		{"[fc00::1]:443", false},
 		{"[fe80::1%lo0]:443", false},
 		{"[fec0::1]:443", false},
+		{"[64:ff9b::808:808]:443", false},
 		{"[::ffff:127.0.0.1]:443", false},
 		{"[::ffff:10.0.0.1]:443", false},
 		{"not-an-ip:443", false},
@@ -59,13 +61,52 @@ func TestCheckPublicAddress(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.address, func(t *testing.T) {
 			err := checkPublicAddress(context.Background(), "tcp", tt.address, nil)
-			if tt.allowed {
-				assert.NoError(t, err)
-			} else {
+			if !tt.allowed {
 				assert.Error(t, err)
+				return
 			}
+			assert.NoError(t, err)
 		})
 	}
+}
+
+func TestCheckAddressLocalInterface(t *testing.T) {
+	// グローバルユニキャストであっても自身のインターフェースに付いたIPは拒否する
+	local := map[netip.Addr]struct{}{
+		netip.MustParseAddr("2001:db8::1"): {},
+		netip.MustParseAddr("8.8.8.8"):     {},
+	}
+	err := checkAddress(netip.MustParseAddr("2001:db8::1"), local)
+	assert.ErrorContains(t, err, "local interface IP")
+
+	err = checkAddress(netip.MustParseAddr("8.8.8.8"), local)
+	assert.ErrorContains(t, err, "local interface IP")
+
+	assert.NoError(t, checkAddress(netip.MustParseAddr("1.1.1.1"), local))
+}
+
+func TestLoadLocalIPs(t *testing.T) {
+	ips, err := loadLocalIPs()
+	require.NoError(t, err)
+
+	// ループバックを持つホストでは必ず 127.0.0.1 が含まれる
+	_, ok := ips[netip.MustParseAddr("127.0.0.1")]
+	assert.True(t, ok)
+
+	err = checkPublicAddress(context.Background(), "tcp", "127.0.0.1:443", nil)
+	assert.ErrorContains(t, err, "paranoid mode")
+}
+
+func TestCheckPublicAddressInterfaceListError(t *testing.T) {
+	orig := localIPs
+	t.Cleanup(func() { localIPs = orig })
+	localIPs = func() (map[netip.Addr]struct{}, error) {
+		return nil, errors.New("getifaddrs failed")
+	}
+
+	// 判定できない場合は接続させない (fail closed)
+	err := checkPublicAddress(context.Background(), "tcp", "8.8.8.8:443", nil)
+	assert.ErrorContains(t, err, "getifaddrs failed")
 }
 
 func TestParanoidFetch(t *testing.T) {
