@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"net"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func newOpt(h string) Opt {
@@ -23,6 +27,68 @@ func newOpt(h string) Opt {
 		TCP6:     false,
 	}
 	return opt
+}
+
+func TestCheckPublicAddress(t *testing.T) {
+	tests := []struct {
+		address string
+		allowed bool
+	}{
+		{"8.8.8.8:443", true},
+		{"[2606:4700:4700::1111]:443", true},
+		{"[::ffff:8.8.8.8]:443", true},
+		{"127.0.0.1:443", false},
+		{"10.0.0.1:443", false},
+		{"172.31.0.1:443", false},
+		{"192.168.1.1:443", false},
+		{"169.254.169.254:443", false},
+		{"100.64.0.1:443", false},
+		{"0.1.2.3:443", false},
+		{"240.0.0.1:443", false},
+		{"224.0.0.1:443", false},
+		{"[::1]:443", false},
+		{"[::]:443", false},
+		{"[fc00::1]:443", false},
+		{"[fe80::1%lo0]:443", false},
+		{"[fec0::1]:443", false},
+		{"[::ffff:127.0.0.1]:443", false},
+		{"[::ffff:10.0.0.1]:443", false},
+		{"not-an-ip:443", false},
+		{"invalid", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.address, func(t *testing.T) {
+			err := checkPublicAddress(context.Background(), "tcp", tt.address, nil)
+			if tt.allowed {
+				assert.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestParanoidFetch(t *testing.T) {
+	server := httptest.NewTLSServer(nil)
+	defer server.Close()
+	_, port, err := net.SplitHostPort(server.Listener.Addr().String())
+	require.NoError(t, err)
+	portNumber, err := strconv.Atoi(port)
+	require.NoError(t, err)
+
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		t.Run(host, func(t *testing.T) {
+			opt := newOpt(host)
+			opt.Port = portNumber
+			_, err := opt.Fetch()
+			require.NoError(t, err)
+
+			opt.Paranoid = true
+			_, err = opt.Verify()
+			require.ErrorContains(t, err, "SSL CERTIFICATE CRITICAL: ")
+			require.ErrorContains(t, err, "paranoid mode: connection to non-public IP")
+		})
+	}
 }
 
 func retryWithVerfy(opt Opt) (string, error) {

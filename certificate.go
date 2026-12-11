@@ -6,7 +6,9 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net"
+	"net/netip"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,6 +22,7 @@ type Opt struct {
 	Crit         int64         `short:"c" long:"critical" default:"14" description:"The critical threshold in days before expiry"`
 	TCP4         bool          `short:"4" description:"use tcp4 only"`
 	TCP6         bool          `short:"6" description:"use tcp6 only"`
+	Paranoid     bool          `long:"paranoid" description:"reject local and private connection addresses"`
 	Version      bool          `short:"v" long:"version" description:"Show version"`
 
 	// roots overrides the trusted roots used to verify chains.
@@ -66,6 +69,46 @@ type tlsState struct {
 	err              error
 }
 
+var nonPublicPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("fec0::/10"),
+}
+
+func checkPublicAddress(_ context.Context, _, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return fmt.Errorf("invalid connection address %q: %w", address, err)
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return fmt.Errorf("invalid connection IP %q: %w", host, err)
+	}
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
+	}
+	for _, prefix := range nonPublicPrefixes {
+		if prefix.Contains(ip) {
+			return fmt.Errorf("paranoid mode: connection to non-public IP %s is forbidden", ip)
+		}
+	}
+	return nil
+}
+
+func (opt *Opt) dialer() *net.Dialer {
+	dialer := &net.Dialer{
+		Timeout:   opt.Timeout,
+		KeepAlive: 30 * time.Second,
+		DualStack: true,
+	}
+	if opt.Paranoid {
+		dialer.ControlContext = checkPublicAddress
+	}
+	return dialer
+}
+
 func (opt *Opt) Fetch() (tlsState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
@@ -81,11 +124,7 @@ func (opt *Opt) Fetch() (tlsState, error) {
 		if opt.SNI != "" {
 			tlsConfig.ServerName = opt.SNI
 		}
-		dialer := &net.Dialer{
-			Timeout:   opt.Timeout,
-			KeepAlive: 30 * time.Second,
-			DualStack: true,
-		}
+		dialer := opt.dialer()
 		tcpMode := "tcp"
 		if opt.TCP4 {
 			tcpMode = "tcp4"

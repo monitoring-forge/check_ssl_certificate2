@@ -9,6 +9,7 @@ A lightweight Nagios/Icinga-compatible monitoring plugin written in Go that chec
 - Validate that the certificate matches the SNI hostname
 - Optionally verify the full certificate chain against the system trust store
 - Force IPv4 (`-4`) or IPv6 (`-6`) connections
+- Reject local and private connection addresses with `--paranoid`
 - Configurable connection timeout and critical threshold
 - Includes performance data (`time=...`) for monitoring systems
 
@@ -32,6 +33,7 @@ Application Options:
   -c, --critical=      The critical threshold in days before expiry (default: 14)
   -4                   Use tcp4 only
   -6                   Use tcp6 only
+      --paranoid       Reject local and private connection addresses
   -v, --version        Show version
 
 Help Options:
@@ -78,13 +80,26 @@ SSL CERTIFICATE CRITICAL: failed verify hostname [x509: certificate is valid for
 
 This returns an error because the server certificate is self-signed and cannot be validated against the system trust store.
 
+### Restrict connection addresses
+
+```bash
+./check_ssl_certificate2 -H example.com --paranoid
+```
+
+Paranoid mode checks each resolved IP immediately before connecting and rejects
+loopback, private, link-local, shared carrier-grade NAT, multicast, unspecified,
+and other non-public addresses. A rejected connection returns CRITICAL. It is
+disabled by default; in particular, the default hostname `127.0.0.1` is rejected
+when enabled. Network-level controls are still needed where address translation
+or routing can map public addresses to internal services.
+
 ## Exit codes
 
 | Code | Status   | Meaning                               |
 |-----:|:---------|:--------------------------------------|
 |    0 | OK       | Certificate is valid and not expired  |
 |    1 | WARNING  | (reserved, currently unused)          |
-|    2 | CRITICAL | Expired, invalid chain, or SNI mismatch |
+|    2 | CRITICAL | Connection failure or rejected address, expired certificate, invalid chain, or SNI mismatch |
 |    3 | UNKNOWN  | Usage error or unexpected failure     |
 
 
