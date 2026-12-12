@@ -1,8 +1,9 @@
 module github.com/monitoring-forge/check_ssl_certificate2
 
-go 1.27.0
+go 1.27.1
 
 require (
+	github.com/monitoring-forge/egressguard v0.0.2
 	github.com/monitoring-forge/flagrun v0.0.11
 	github.com/stretchr/testify v1.12.1
 )

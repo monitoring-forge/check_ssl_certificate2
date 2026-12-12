@@ -89,11 +89,14 @@ This returns an error because the server certificate is self-signed and cannot b
 Paranoid mode checks each resolved IP immediately before connecting and rejects
 loopback, private, link-local, shared carrier-grade NAT, multicast, unspecified,
 and other non-public addresses. Addresses assigned to the host's own network
-interfaces (as reported by `getifaddrs(3)`) are rejected as well, even when they
-are globally routable. A rejected connection returns CRITICAL:
+interfaces are rejected as well, even when they are globally routable.
+The [egressguard](https://github.com/monitoring-forge/egressguard) package also
+rejects additional special-use ranges. NAT64 addresses in `64:ff9b::/96` are
+checked against the policy for their embedded IPv4 address. A rejected
+connection returns CRITICAL:
 
 ```
-SSL CERTIFICATE CRITICAL: dial tcp 127.0.0.1:443: paranoid mode: connection to non-public IP 127.0.0.1 is forbidden on 127.0.0.1 port 443 sni -
+SSL CERTIFICATE CRITICAL: dial tcp 127.0.0.1:443: egressguard: destination address is blocked: 127.0.0.1 (tcp4) on 127.0.0.1 port 443 sni -
 ```
 
 If the interface addresses cannot be listed, the connection is rejected as

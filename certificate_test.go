@@ -6,12 +6,12 @@ import (
 	"errors"
 	"net"
 	"net/http/httptest"
-	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/monitoring-forge/egressguard"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -30,7 +30,10 @@ func newOpt(h string) Opt {
 	return opt
 }
 
-func TestCheckPublicAddress(t *testing.T) {
+func TestParanoidDialer(t *testing.T) {
+	opt := Opt{Paranoid: true}
+	dialer, err := opt.dialer()
+	require.NoError(t, err)
 	tests := []struct {
 		address string
 		allowed bool
@@ -52,7 +55,11 @@ func TestCheckPublicAddress(t *testing.T) {
 		{"[fc00::1]:443", false},
 		{"[fe80::1%lo0]:443", false},
 		{"[fec0::1]:443", false},
-		{"[64:ff9b::808:808]:443", false},
+		{"[64:ff9b::808:808]:443", true},
+		{"[64:ff9b::808:808%lo0]:443", true},
+		{"[64:ff9b::a00:1]:443", false},
+		{"[64:ff9b::a00:1%lo0]:443", false},
+		{"[fc00::1%lo0]:443", false},
 		{"[::ffff:127.0.0.1]:443", false},
 		{"[::ffff:10.0.0.1]:443", false},
 		{"not-an-ip:443", false},
@@ -60,7 +67,7 @@ func TestCheckPublicAddress(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.address, func(t *testing.T) {
-			err := checkPublicAddress(context.Background(), "tcp", tt.address, nil)
+			err := dialer.ControlContext(context.Background(), "tcp", tt.address, nil)
 			if !tt.allowed {
 				assert.Error(t, err)
 				return
@@ -70,43 +77,27 @@ func TestCheckPublicAddress(t *testing.T) {
 	}
 }
 
-func TestCheckAddressLocalInterface(t *testing.T) {
-	// グローバルユニキャストであっても自身のインターフェースに付いたIPは拒否する
-	local := map[netip.Addr]struct{}{
-		netip.MustParseAddr("2001:db8::1"): {},
-		netip.MustParseAddr("8.8.8.8"):     {},
-	}
-	err := checkAddress(netip.MustParseAddr("2001:db8::1"), local)
-	assert.ErrorContains(t, err, "local interface IP")
-
-	err = checkAddress(netip.MustParseAddr("8.8.8.8"), local)
-	assert.ErrorContains(t, err, "local interface IP")
-
-	assert.NoError(t, checkAddress(netip.MustParseAddr("1.1.1.1"), local))
-}
-
-func TestLoadLocalIPs(t *testing.T) {
-	ips, err := loadLocalIPs()
+func TestParanoidDialerLocalInterface(t *testing.T) {
+	addresses, err := net.InterfaceAddrs()
 	require.NoError(t, err)
-
-	// ループバックを持つホストでは必ず 127.0.0.1 が含まれる
-	_, ok := ips[netip.MustParseAddr("127.0.0.1")]
-	assert.True(t, ok)
-
-	err = checkPublicAddress(context.Background(), "tcp", "127.0.0.1:443", nil)
-	assert.ErrorContains(t, err, "paranoid mode")
-}
-
-func TestCheckPublicAddressInterfaceListError(t *testing.T) {
-	orig := localIPs
-	t.Cleanup(func() { localIPs = orig })
-	localIPs = func() (map[netip.Addr]struct{}, error) {
-		return nil, errors.New("getifaddrs failed")
+	defaultGuard, err := egressguard.New()
+	require.NoError(t, err)
+	dialer, err := (&Opt{Paranoid: true}).dialer()
+	require.NoError(t, err)
+	for _, address := range addresses {
+		ipnet, ok := address.(*net.IPNet)
+		if !ok {
+			continue
+		}
+		target := net.JoinHostPort(ipnet.IP.String(), "443")
+		if defaultGuard.ControlContext(context.Background(), "tcp", target, nil) != nil {
+			continue
+		}
+		err := dialer.ControlContext(context.Background(), "tcp", target, nil)
+		require.ErrorIs(t, err, egressguard.ErrBlocked)
+		return
 	}
-
-	// 判定できない場合は接続させない (fail closed)
-	err := checkPublicAddress(context.Background(), "tcp", "8.8.8.8:443", nil)
-	assert.ErrorContains(t, err, "getifaddrs failed")
+	t.Skip("no interface address outside the default blocked ranges")
 }
 
 func TestParanoidFetch(t *testing.T) {
@@ -127,7 +118,7 @@ func TestParanoidFetch(t *testing.T) {
 			opt.Paranoid = true
 			_, err = opt.Verify()
 			require.ErrorContains(t, err, "SSL CERTIFICATE CRITICAL: ")
-			require.ErrorContains(t, err, "paranoid mode: connection to non-public IP")
+			require.ErrorIs(t, err, egressguard.ErrBlocked)
 		})
 	}
 }
