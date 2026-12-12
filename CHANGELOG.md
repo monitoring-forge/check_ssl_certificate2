@@ -1,5 +1,12 @@
 # Changelog
 
+## [v0.0.13](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.12...v0.0.13) - 2026-12-12
+
+- feat: add certificate verification enhancements and tests by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/56
+- feat: add paranoid mode to reject local and private connection addresses by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/58
+- Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/60
+- go: bump golang.org/x/sys from 0.50.0 to 0.51.0 in the dependencies group by @dependabot[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/59
+
 ## [v0.0.12](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.11...v0.0.12) - 2026-12-10
 
 - ci: bump the dependencies group with 2 updates by @dependabot[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/53
