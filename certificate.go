@@ -8,6 +8,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/monitoring-forge/egressguard"
 )
 
 type Opt struct {
@@ -20,6 +22,7 @@ type Opt struct {
 	Crit         int64         `short:"c" long:"critical" default:"14" description:"The critical threshold in days before expiry"`
 	TCP4         bool          `short:"4" description:"use tcp4 only"`
 	TCP6         bool          `short:"6" description:"use tcp6 only"`
+	Paranoid     bool          `long:"paranoid" description:"reject local and private connection addresses"`
 	Version      bool          `short:"v" long:"version" description:"Show version"`
 
 	// roots overrides the trusted roots used to verify chains.
@@ -66,6 +69,37 @@ type tlsState struct {
 	err              error
 }
 
+func (opt *Opt) dialer() (*net.Dialer, error) {
+	dialer := &net.Dialer{
+		Timeout:   opt.Timeout,
+		KeepAlive: 30 * time.Second,
+		DualStack: true,
+	}
+	if opt.Paranoid {
+		guard, err := egressguard.New(egressguard.WithInterfaceAddresses())
+		if err != nil {
+			return nil, fmt.Errorf("paranoid mode: initialize egress guard: %w", err)
+		}
+		dialer.ControlContext = guard.ControlContext
+	}
+	return dialer, nil
+}
+
+func (opt *Opt) dialContext(ctx context.Context) (net.Conn, error) {
+	dialer, err := opt.dialer()
+	if err != nil {
+		return nil, err
+	}
+	tcpMode := "tcp"
+	if opt.TCP4 {
+		tcpMode = "tcp4"
+	}
+	if opt.TCP6 {
+		tcpMode = "tcp6"
+	}
+	return dialer.DialContext(ctx, tcpMode, net.JoinHostPort(opt.Hostname, fmt.Sprintf("%d", opt.Port)))
+}
+
 func (opt *Opt) Fetch() (tlsState, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 	defer cancel()
@@ -81,19 +115,7 @@ func (opt *Opt) Fetch() (tlsState, error) {
 		if opt.SNI != "" {
 			tlsConfig.ServerName = opt.SNI
 		}
-		dialer := &net.Dialer{
-			Timeout:   opt.Timeout,
-			KeepAlive: 30 * time.Second,
-			DualStack: true,
-		}
-		tcpMode := "tcp"
-		if opt.TCP4 {
-			tcpMode = "tcp4"
-		}
-		if opt.TCP6 {
-			tcpMode = "tcp6"
-		}
-		conn, err := dialer.DialContext(ctx, tcpMode, net.JoinHostPort(opt.Hostname, fmt.Sprintf("%d", opt.Port)))
+		conn, err := opt.dialContext(ctx)
 		if err != nil {
 			ch <- tlsState{err: err}
 			return
