@@ -123,4 +123,12 @@ See [LICENSE](LICENSE).
 
 See [CHANGELOG.md](CHANGELOG.md) for release history.
 
+## Verify release archives
 
+Verify the build provenance of a downloaded release archive with the GitHub CLI:
+
+```sh
+gh attestation verify check_ssl_certificate2_linux_amd64.zip --repo monitoring-forge/check_ssl_certificate2
+```
+
+Use the downloaded archive name for other platforms. Attestations are available for releases published after this workflow was introduced.
