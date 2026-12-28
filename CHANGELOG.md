@@ -1,5 +1,13 @@
 # Changelog
 
+## [v0.0.14](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.13...v0.0.14) - 2026-12-28
+
+- ci: bump Songmu/tagpr from 1.22.0 to 1.22.1 in the tagpr group by @dependabot[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/62
+- Sync files with `monitoring-forge/github-common` by @monitoring-forge-files-sync-action[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/61
+- ci: bump actions/create-github-app-token from 3.4.0 to 3.5.0 in the dependencies group across 1 directory by @dependabot[bot] in https://github.com/monitoring-forge/check_ssl_certificate2/pull/63
+- fix: support immutable releases by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/65
+- ci: attest release archives by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/66
+
 ## [v0.0.13](https://github.com/monitoring-forge/check_ssl_certificate2/compare/v0.0.12...v0.0.13) - 2026-12-12
 
 - feat: add certificate verification enhancements and tests by @kazeburo in https://github.com/monitoring-forge/check_ssl_certificate2/pull/56
